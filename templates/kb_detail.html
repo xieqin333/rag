@@ -1,0 +1,410 @@
+{% extends "layout.html" %}
+{% block title %}知识库详情 · 知识库 RAG 平台{% endblock %}
+{% block page %}kb-detail{% endblock %}
+{% block content %}
+<div class="breadcrumb">
+  <a href="/knowledge">知识库</a>
+  <span>/</span>
+  <span id="crumb-name">...</span>
+</div>
+
+<div class="page-head">
+  <div>
+    <div class="page-title" id="kb-title">...</div>
+    <div class="page-desc" id="kb-desc">...</div>
+  </div>
+  <div class="row">
+    <a class="btn" id="btn-chat-kb" href="/chat">
+      <svg viewBox="0 0 24 24" style="width:15px;height:15px"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H5.17L4 17.17V4h16v12z"/></svg>
+      在此知识库对话
+    </a>
+    <button class="btn" id="btn-edit-kb">编辑</button>
+    <button class="btn danger" id="btn-delete-kb">删除</button>
+  </div>
+</div>
+
+<div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr))">
+  <div class="stat-card"><div class="stat-icon"><svg viewBox="0 0 24 24"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg></div><div id="stat-docs" class="stat-num">-</div><div class="stat-label">文档</div></div>
+  <div class="stat-card"><div class="stat-icon green"><svg viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h10v2H4zm0 5h16v2H4z"/></svg></div><div id="stat-chunks" class="stat-num">-</div><div class="stat-label">分块</div></div>
+  <div class="stat-card"><div class="stat-icon cyan"><svg viewBox="0 0 24 24"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg></div><div id="stat-indexed" class="stat-num">-</div><div class="stat-label">已索引</div></div>
+  <div class="stat-card"><div class="stat-icon amber"><svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg></div><div id="stat-chars" class="stat-num">-</div><div class="stat-label">文本量</div></div>
+</div>
+
+<div class="panel">
+  <div class="tabs">
+    <button class="tab active" data-tab="docs">文档 <span class="badge" id="tab-doc-count">0</span></button>
+    <button class="tab" data-tab="chunks">分块浏览</button>
+    <button class="tab" data-tab="search">语义搜索</button>
+  </div>
+
+  <div id="tab-docs">
+    <div class="dropzone" id="dropzone">
+      <div class="dz-title">点击选择或拖拽文件到此处上传</div>
+      <div class="dz-sub">支持任意文件类型 · 自动解析 PDF / Word / Excel / PPT / 文本 / 代码 / HTML / CSV / ZIP 等</div>
+    </div>
+    <input type="file" id="file-input" multiple style="display:none">
+
+    <div style="display:flex;gap:10px;align-items:center;justify-content:space-between;margin:14px 0 10px;flex-wrap:wrap">
+      <div class="row">
+        <span class="faint">分块大小</span>
+        <input type="number" id="up-chunksize" style="width:110px" min="50" max="4000" step="50">
+        <span class="faint">重叠</span>
+        <input type="number" id="up-overlap" style="width:100px" min="0" max="500" step="10">
+        <button class="btn primary sm" id="btn-upload">开始导入</button>
+        <button class="btn ghost sm" id="btn-dropzone-clear">清空任务</button>
+      </div>
+      <div class="loading-inline" id="job-status" style="display:none"></div>
+    </div>
+    <div id="upload-area"></div>
+
+    <div class="panel-head" style="margin-top:18px">
+      <div class="panel-title">文档列表</div>
+      <button class="btn danger sm" id="btn-clear-docs">清空全部文档</button>
+    </div>
+    <div class="table-wrap" id="docs-wrap"></div>
+  </div>
+
+  <div id="tab-chunks" style="display:none">
+    <div class="toolbar-bottom">
+      <input type="text" id="chunk-filter" placeholder="在分块中搜索关键词...">
+      <select id="chunk-doc-filter" style="max-width:280px"><option value="">(全部文档)</option></select>
+      <button class="btn primary sm" id="btn-fetch-chunks">筛选</button>
+    </div>
+    <div id="chunk-list"></div>
+  </div>
+
+  <div id="tab-search" style="display:none">
+    <div class="toolbar-bottom">
+      <input type="text" id="search-q" placeholder="输入查询语句, 例如: 请假流程是什么?" class="grow">
+      <select id="search-topk" style="width:100px">
+        <option>3</option><option selected>5</option><option>8</option><option>10</option>
+      </select>
+      <button class="btn primary" id="btn-search">搜索</button>
+      <span class="loading-inline" id="search-status" style="display:none"></span>
+    </div>
+    <div class="muted" style="font-size:12px;margin-bottom:12px">按向量相似度检索知识库中的分块, 用于验证导入效果。</div>
+    <div id="search-results"></div>
+  </div>
+</div>
+
+<div class="modal" id="edit-modal">
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-panel">
+    <div class="modal-head"><h3>编辑知识库</h3><button class="icon-btn" data-close>&times;</button></div>
+    <div class="settings-grid">
+      <label class="field"><span>名称 *</span><input type="text" id="edit-name"></label>
+      <label class="field"><span>向量化模型</span><select id="edit-embed"><option value="">(全局)</option></select></label>
+      <label class="field"><span>分块大小</span><input type="number" id="edit-chunksize"></label>
+      <label class="field"><span>重叠</span><input type="number" id="edit-overlap"></label>
+      <label class="field" style="grid-column:1/-1"><span>描述</span><textarea id="edit-desc" rows="2"></textarea></label>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" data-close>取消</button>
+      <button class="btn primary" id="btn-save-edit">保存</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+window.__pageInit = async () => {
+  const KB_ID = "{{ kb_id }}";
+  let kb = null;
+  let models = { embed: [] };
+  const pendingRows = new Map(); // filename -> el
+
+  const $ = (id) => document.getElementById(id);
+
+  async function loadKb() {
+    kb = await RAG.api(`/api/kb/${KB_ID}`);
+    document.title = `${kb.name} · 知识库详情`;
+    $("kb-title").textContent = kb.name;
+    $("crumb-name").textContent = kb.name;
+    $("kb-desc").textContent = kb.description || "暂无描述";
+    $("stat-docs").textContent = kb.doc_count;
+    $("stat-chunks").textContent = kb.chunk_count;
+    $("stat-indexed").textContent = kb.indexed_docs;
+    $("stat-chars").textContent = RAG.fmtSize(kb.chars);
+    $("btn-chat-kb").href = `/chat?kb=${KB_ID}`;
+    $("up-chunksize").value = kb.chunk_size || 500;
+    $("up-overlap").value = kb.overlap || 50;
+  }
+  await loadKb();
+
+  try {
+    models = await RAG.loadModels();
+  } catch (_) {}
+  const fillEmbed = (sel, value) => {
+    sel.innerHTML = '<option value="">(全局设置)</option>';
+    models.embed.forEach(m => {
+      const o = document.createElement("option");
+      o.value = m.name; o.textContent = m.name;
+      sel.appendChild(o);
+    });
+    sel.value = value || "";
+  };
+
+  // ---------- upload ----------
+  const dropzone = $("dropzone");
+  const fileInput = $("file-input");
+  let selectedFiles = [];
+
+  dropzone.addEventListener("click", () => fileInput.click());
+  dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
+  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+  dropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropzone.classList.remove("dragover");
+    handleFiles([...e.dataTransfer.files]);
+  });
+  fileInput.addEventListener("change", () => handleFiles([...fileInput.files]));
+  fileInput.value = "";
+
+  function handleFiles(files) {
+    selectedFiles = selectedFiles.concat(files);
+    renderPending();
+  }
+
+  function renderPending() {
+    const area = $("upload-area");
+    if (!selectedFiles.length) { area.innerHTML = ""; return; }
+    area.innerHTML = selectedFiles.map((f, i) => `
+      <div class="upload-row">
+        <span class="fname" title="${RAG.escapeHtml(f.name)}">${RAG.escapeHtml(f.name)}</span>
+        <span class="fstat faint">${RAG.fmtSize(f.size)}</span>
+        <button class="icon-btn" data-remove="${i}" style="width:24px;height:24px" title="移除">&times;</button>
+      </div>`).join("");
+    area.querySelectorAll("[data-remove]").forEach(b => {
+      b.addEventListener("click", () => {
+        selectedFiles.splice(parseInt(b.dataset.remove, 10), 1);
+        renderPending();
+      });
+    });
+  }
+
+  $("btn-upload").addEventListener("click", async () => {
+    if (!selectedFiles.length) { RAG.toast("请先选择文件", "warn"); return; }
+    const fd = new FormData();
+    selectedFiles.forEach(f => fd.append("files", f));
+    fd.append("chunk_size", $("up-chunksize").value || 500);
+    fd.append("overlap", $("up-overlap").value || 50);
+    const btn = $("btn-upload");
+    btn.disabled = true;
+    try {
+      const { job_id } = await RAG.api(`/api/kb/${KB_ID}/upload`, { method: "POST", body: fd });
+      $("upload-area").innerHTML = "";
+      selectedFiles = [];
+      pollJob(job_id);
+      RAG.toast("任务已启动, 正在后台解析...", "ok", 6000);
+    } catch (e) {
+      RAG.toast(e.message, "err");
+    }
+    btn.disabled = false;
+  });
+
+  function pollJob(jobId) {
+    const statusEl = $("job-status");
+    statusEl.style.display = "inline-flex";
+    statusEl.innerHTML = '<span class="spinner"></span> 处理中...';
+    const timer = setInterval(async () => {
+      try {
+        const job = await RAG.api(`/api/jobs/${jobId}`);
+        if (job.status === "done") {
+          clearInterval(timer);
+          statusEl.style.display = "none";
+          renderDocs();
+          renderStats();
+        }
+        statusEl.innerHTML = job.message
+          ? `<span class="spinner"></span> ${RAG.escapeHtml(job.message)} (${job.done}/${job.total})`
+          : '<span class="spinner"></span> 处理中...';
+      } catch (_) {
+        clearInterval(timer);
+        statusEl.style.display = "none";
+      }
+    }, 1200);
+  }
+
+  $("btn-dropzone-clear").addEventListener("click", () => { selectedFiles = []; $("upload-area").innerHTML = ""; });
+
+  // ---------- docs table ----------
+  async function renderDocs() {
+    const docs = await RAG.api(`/api/kb/${KB_ID}/documents`);
+    const wrap = $("docs-wrap");
+    $("tab-doc-count").textContent = docs.length;
+    if (!docs.length) {
+      wrap.innerHTML = '<div class="empty"><div class="empty-icon"><svg viewBox="0 0 24 24" style="width:44px;height:44px;opacity:.55;color:var(--text-faint)"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg></div><p>暂无文档, 上传文件开始导入。</p></div>';
+      return;
+    }
+    wrap.innerHTML = `<table>
+      <thead><tr><th>文件名</th><th>类型</th><th>大小</th><th>分块</th><th>文本量</th><th>状态</th><th>时间</th><th></th></tr></thead>
+      <tbody>
+        ${docs.map(d => `
+          <tr>
+            <td style="max-width:280px"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${RAG.escapeHtml(d.filename)}">${RAG.escapeHtml(d.filename)}${d.note ? ' <span class="badge info">' + RAG.escapeHtml(d.note) + '</span>' : ""}</div></td>
+            <td><span class="badge">${RAG.escapeHtml(d.kind)}</span></td>
+            <td>${RAG.fmtSize(d.size)}</td>
+            <td>${d.chunk_count}</td>
+            <td>${d.chars ? RAG.fmtSize(d.chars) : "-"}</td>
+            <td>${RAG.statusBadge(d.status)}${d.error ? `<div class="faint" style="font-size:11px" title="${RAG.escapeHtml(d.error)}">${RAG.escapeHtml(d.error).slice(0, 40)}</div>` : ""}</td>
+            <td class="faint" style="font-size:12px">${RAG.fmtTime(d.created_at)}</td>
+            <td>
+              <div class="row" style="gap:4px;justify-content:flex-end">
+                <button class="btn sm ghost" data-chunks="${d.id}" title="查看分块">浏览</button>
+                <a class="btn sm ghost" href="/api/kb/${KB_ID}/documents/${d.id}/raw" download>下载</a>
+                <button class="btn sm danger" data-del="${d.id}" title="删除文档">移除</button>
+              </div>
+            </td>
+          </tr>`).join("")}
+      </tbody></table>`;
+
+    wrap.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", async () => {
+      if (!confirm("确定删除该文档及其所有分块?")) return;
+      try {
+        await RAG.api(`/api/kb/${KB_ID}/documents/${b.dataset.del}`, { method: "DELETE" });
+        RAG.toast("已删除", "ok");
+        renderDocs(); renderStats();
+      } catch (e) { RAG.toast(e.message, "err"); }
+    }));
+    wrap.querySelectorAll("[data-chunks]").forEach(b => b.addEventListener("click", () => {
+      switchTab("chunks");
+      $("chunk-doc-filter").value = b.dataset.chunks;
+      fetchChunks();
+    }));
+
+    // refresh doc filter options
+    const sel = $("chunk-doc-filter");
+    const keep = sel.value;
+    sel.innerHTML = '<option value="">(全部文档)</option>' + docs.map(d => `<option value="${d.id}">${RAG.escapeHtml(d.filename)}</option>`).join("");
+    sel.value = keep || "";
+  }
+
+  async function renderStats() {
+    kb = await RAG.api(`/api/kb/${KB_ID}`);
+    $("stat-docs").textContent = kb.doc_count;
+    $("stat-chunks").textContent = kb.chunk_count;
+    $("stat-indexed").textContent = kb.indexed_docs;
+    $("stat-chars").textContent = RAG.fmtSize(kb.chars);
+  }
+
+  $("btn-clear-docs").addEventListener("click", async () => {
+    if (!confirm("将删除该知识库中的全部文档和分块, 继续?")) return;
+    try {
+      await RAG.api(`/api/kb/${KB_ID}/documents`, { method: "DELETE" });
+      RAG.toast("已清空", "ok");
+      renderDocs(); renderStats();
+    } catch (e) { RAG.toast(e.message, "err"); }
+  });
+
+  // ---------- tabs ----------
+  function switchTab(name) {
+    document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.tab === name));
+    ["docs", "chunks", "search"].forEach(id => {
+      $("tab-" + id).style.display = id === name ? "block" : "none";
+    });
+    if (name === "chunks") fetchChunks();
+  }
+  document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => switchTab(t.dataset.tab)));
+
+  // ---------- chunks ----------
+  async function fetchChunks() {
+    const doc = $("chunk-doc-filter").value;
+    const q = $("chunk-filter").value.trim();
+    const list = $("chunk-list");
+    list.innerHTML = '<div class="loading-inline"><span class="spinner"></span> 加载分块...</div>';
+    let url = `/api/kb/${KB_ID}/chunks?limit=200`;
+    if (doc) url += `&doc_id=${doc}`;
+    const chunks = await RAG.api(url);
+    if (!chunks.length) {
+      list.innerHTML = '<div class="empty"><p>没有分块。请先在「文档」页上传文件。</p></div>';
+      return;
+    }
+    const docNames = {};
+    const docs = await RAG.api(`/api/kb/${KB_ID}/documents`);
+    docs.forEach(d => { docNames[d.id] = d.filename; });
+    list.innerHTML = chunks.map(c => `
+      <div class="chunk-item">
+        <div class="chead">
+          <span>#${c.idx} · ${RAG.escapeHtml(docNames[c.doc_id] || "未知文档")}</span>
+          <span class="mono">${RAG.escapeHtml(c.id.slice(0, 8))}</span>
+        </div>
+        <div class="ctext">${RAG.highlightText(c.text, q)}</div>
+      </div>`).join("");
+  }
+  $("btn-fetch-chunks").addEventListener("click", fetchChunks);
+  $("chunk-filter").addEventListener("keydown", (e) => { if (e.key === "Enter") fetchChunks(); });
+
+  // ---------- search ----------
+  $("btn-search").addEventListener("click", async () => {
+    const q = $("search-q").value.trim();
+    if (!q) { RAG.toast("请输入查询语句", "warn"); return; }
+    const status = $("search-status");
+    status.style.display = "inline-flex";
+    status.innerHTML = '<span class="spinner"></span> 检索中...';
+    const res = $("search-results");
+    try {
+      const data = await RAG.api("/api/search", {
+        method: "POST",
+        json: { kb_id: KB_ID, query: q, top_k: parseInt($("search-topk").value, 10) || 5 },
+      });
+      if (!data.results.length) {
+        res.innerHTML = `<div class="empty"><p>未检索到相关内容。${data.backend === 'fallback' ? " (当前向量为离线哈希回退, 建议安装向量模型)" : ""}</p></div>`;
+      } else {
+        res.innerHTML = data.results.map((h, i) => `
+          <div class="hit">
+            <div class="score-row" style="margin-bottom:8px">
+              <span class="badge ${h.score > 0.55 ? "ok" : "warn"}" style="font-family:var(--mono)">${h.score.toFixed(4)}</span>
+              <div class="score-bar"><i style="width:${Math.round(h.score * 100)}%"></i></div>
+              <span>${RAG.escapeHtml(h.filename || "未知文档")} · 分块 #${h.idx}</span>
+            </div>
+            <div class="htext">${RAG.highlightText(h.text, q)}</div>
+          </div>`).join("");
+      }
+    } catch (e) {
+      res.innerHTML = `<div class="empty"><p class="muted">${RAG.escapeHtml(e.message)}</p></div>`;
+    }
+    status.style.display = "none";
+  });
+  $("search-q").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btn-search").click(); });
+
+  // ---------- edit / delete ----------
+  $("btn-edit-kb").addEventListener("click", () => {
+    $("edit-name").value = kb.name;
+    $("edit-desc").value = kb.description || "";
+    $("edit-chunksize").value = kb.chunk_size;
+    $("edit-overlap").value = kb.overlap;
+    fillEmbed($("edit-embed"), kb.embed_model);
+    RAG.openModal("edit-modal");
+  });
+  $("btn-save-edit").addEventListener("click", async () => {
+    try {
+      await RAG.api(`/api/kb/${KB_ID}`, {
+        method: "PATCH",
+        json: {
+          name: $("edit-name").value.trim() || kb.name,
+          description: $("edit-desc").value,
+          embed_model: $("edit-embed").value,
+          chunk_size: parseInt($("edit-chunksize").value, 10) || 500,
+          overlap: parseInt($("edit-overlap").value, 10) || 50,
+        },
+      });
+      RAG.toast("已保存", "ok");
+      RAG.closeModal("edit-modal");
+      await loadKb();
+    } catch (e) { RAG.toast(e.message, "err"); }
+  });
+
+  $("btn-delete-kb").addEventListener("click", async () => {
+    if (!confirm(`确定删除知识库「${kb.name}」? 其全部文档和分块将被永久移除, 不可恢复。`)) return;
+    try {
+      await RAG.api(`/api/kb/${KB_ID}`, { method: "DELETE" });
+      RAG.toast("知识库已删除", "ok");
+      document.location = "/knowledge";
+    } catch (e) { RAG.toast(e.message, "err"); }
+  });
+
+  await renderDocs();
+};
+</script>
+{% endblock %}

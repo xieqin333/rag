@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{% block title %}知识库 RAG 平台{% endblock %}</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%236366f1'><path d='M4 6h16v2H4zm0 5h10v2H4zm0 5h16v2H4z'/></svg>">
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body data-page="{% block page %}{% endblock %}" data-init="pending">
+
+<aside class="sidebar">
+  <div class="brand">
+    <div class="brand-logo">KD</div>
+    <div>
+      <div class="brand-name">知识库 RAG 平台</div>
+      <div class="brand-sub">Flask + Ollama</div>
+    </div>
+  </div>
+
+  <nav class="nav">
+    <a class="nav-item" href="/" data-nav="index">
+      <svg viewBox="0 0 24 24"><path d="M4 13h6V4H4v9zm0 7h6v-5H4v5zm10 0h6v-9h-6v9zm0-16v5h6V4h-6z"/></svg>
+      概览
+    </a>
+    <a class="nav-item" href="/knowledge" data-nav="kb">
+      <svg viewBox="0 0 24 24"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-1 9H9V9h10v2zm-4 4H9v-2h6v2zm4-8H9V5h10v2z"/></svg>
+      知识库
+    </a>
+    <a class="nav-item" href="/chat" data-nav="chat">
+      <svg viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H5.17L4 17.17V4h16v12z"/></svg>
+      RAG 对话
+    </a>
+  </nav>
+
+  <div class="sidebar-footer">
+    <button class="nav-item ghost" id="btn-settings">
+      <svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
+      设置
+    </button>
+    <div class="ollama-status" id="ollama-status">
+      <span class="dot" id="ollama-dot"></span>
+      <span id="ollama-text">检测 Ollama...</span>
+    </div>
+  </div>
+</aside>
+
+<main class="main">
+  {% block content %}{% endblock %}
+</main>
+
+<div class="modal" id="settings-modal">
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-panel settings-panel">
+    <div class="modal-head">
+      <h3>全局设置</h3>
+      <button class="icon-btn" data-close>&times;</button>
+    </div>
+    <div class="settings-grid">
+      <label class="field">
+        <span>对话模型</span>
+        <select id="set-chat-model"><option value="">(自动选择)</option></select>
+      </label>
+      <label class="field">
+        <span>向量化模型</span>
+        <select id="set-embed-model"></select>
+      </label>
+      <label class="field">
+        <span>温度 Temperature</span>
+        <div class="range-wrap">
+          <input type="range" id="set-temperature" min="0" max="2" step="0.1">
+          <output id="set-temperature-out">0.7</output>
+        </div>
+      </label>
+      <label class="field">
+        <span>语义检索条数 Top-K</span>
+        <input type="number" id="set-topk" min="1" max="50">
+      </label>
+      <label class="field">
+        <span>默认分块大小(字符)</span>
+        <input type="number" id="set-chunksize" min="50" max="4000" step="50">
+      </label>
+      <label class="field">
+        <span>分块重叠</span>
+        <input type="number" id="set-overlap" min="0" max="500" step="10">
+      </label>
+    </div>
+    <label class="field">
+      <span>系统提示词</span>
+      <textarea id="set-system" rows="5" placeholder="定义助手角色与回答规则..."></textarea>
+    </label>
+    <div class="modal-foot">
+      <button class="btn ghost" data-close>取消</button>
+      <button class="btn primary" id="btn-save-settings">保存设置</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toast-wrap"></div>
+
+<script src="/static/js/main.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

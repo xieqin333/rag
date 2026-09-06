@@ -1,0 +1,103 @@
+{% extends "layout.html" %}
+{% block title %}概览 · 知识库 RAG 平台{% endblock %}
+{% block page %}index{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <div class="page-title">概览</div>
+    <div class="page-desc">基于本地 Ollama 的知识库检索增强平台 — 导入任意文件, 构建专属知识库并对话</div>
+  </div>
+  <div class="row">
+    <a class="btn primary" href="/knowledge">管理知识库</a>
+    <a class="btn" href="/chat">开始对话</a>
+  </div>
+</div>
+
+<div class="stats">
+  <div class="stat-card">
+    <div class="stat-icon"><svg viewBox="0 0 24 24"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-1 9H9V9h10v2zm-4 4H9v-2h6v2zm4-8H9V5h10v2z"/></svg></div>
+    <div><div class="stat-num" id="stat-kb">-</div><div class="stat-label">知识库</div></div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-icon green"><svg viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg></div>
+    <div><div class="stat-num" id="stat-doc">-</div><div class="stat-label">已上传文档</div></div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-icon cyan"><svg viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h10v2H4zm0 5h16v2H4z"/></svg></div>
+    <div><div class="stat-num" id="stat-chunk">-</div><div class="stat-label">向量分块</div></div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-icon amber"><svg viewBox="0 0 24 24"><path d="M12 2a5 5 0 0 0-5 5v3H6c-1.1 0-2 .9-2 2v7c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2v-7c0-1.1-.9-2-2-2h-1V7a5 5 0 0 0-5-5zM9 7a3 3 0 0 1 6 0v3H9V7z"/></svg></div>
+    <div><div class="stat-num" id="stat-models">-</div><div class="stat-label">Ollama 模型</div></div>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-head">
+    <div class="panel-title">最近知识库</div>
+    <a href="/knowledge" class="btn sm ghost">全部</a>
+  </div>
+  <div id="kb-recent">
+    <div class="empty">
+      <div class="empty-icon"><svg viewBox="0 0 24 24" style="width:44px;height:44px;opacity:.55;color:var(--text-faint)"><path d="M11.15 15.17a2 2 0 0 0 3.7 0l2.14-4.71a2 2 0 0 0-1.14-2.62l-.12-.05H7.91a3 3 0 0 0-1.35 1.63l-1.54 3.86a2.68 2.68 0 0 0 .05 2.05A2.7 2.7 0 0 0 7.28 17a.97.97 0 0 0 1.18-1.61l-.02-.02a.77.77 0 0 1 .07-1.07c.64-.57 2-1.17 2.64-1.14h.01zm4.7-2.32a.97.97 0 0 0-.02-1.94c-.57-.17-1.65-.62-2.42-.87l-.68-.4c-.62-.5-1.46-.52-2.11.04a.97.97 0 0 0-.03 1.44l1.4 1.4.7.7a.76.76 0 0 1-.55 1.3H11c-1.5 0-3.4.7-4.06 1.7-.36.56-.58 1.2-.62 1.86L3.44 8.17a3.5 3.5 0 0 1 4.9-4.36l3.02 1.5A3.5 3.5 0 0 1 14.76 5H21a2 2 0 0 1 2 2 2 2 0 0 1-.6 1.42l-1.07.42a2.5 2.5 0 0 1-.35 1.57 2.4 2.4 0 0 1-2.13 1.13h-.5l.5.5a2.99 2.99 0 0 1 0 4.24l-4.8 4.79a2.99 2.99 0 0 1-4.24 0L4.9 15.64a.997.997 0 0 1 0-1.41c.39-.4 1.03-.4 1.42 0l4.83 4.83z"/></svg></div>
+      <p>还没有知识库, 点击右上角「管理知识库」创建第一个。</p>
+    </div>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-head"><div class="panel-title">系统信息</div></div>
+  <div class="table-wrap">
+    <table>
+      <tbody id="sysinfo"></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+window.__pageInit = async () => {
+  const [stats, models, settings, kbs] = await Promise.all([
+    RAG.api("/api/stats"),
+    RAG.api("/api/models"),
+    RAG.api("/api/settings"),
+    RAG.api("/api/kb"),
+  ]);
+
+  document.getElementById("stat-kb").textContent = stats.kb_count;
+  document.getElementById("stat-doc").textContent = stats.doc_count;
+  document.getElementById("stat-chunk").textContent = stats.chunk_count;
+  document.getElementById("stat-models").textContent = models.all.length;
+  if (!models.online) document.getElementById("stat-models").textContent = "离线";
+
+  const recent = document.getElementById("kb-recent");
+  if (kbs.length) {
+    const rows = kbs.slice(0, 6).map(kb => `
+      <div class="tb-row" style="display:flex;align-items:center;gap:14px;padding:12px 4px;border-bottom:1px solid var(--border-soft)">
+        <div style="flex:1">
+          <a href="/knowledge/${kb.id}" style="font-weight:700;color:var(--text);font-size:14px">${RAG.escapeHtml(kb.name)}</a>
+          <div class="faint" style="font-size:12px">${RAG.escapeHtml(kb.description || "无描述")}</div>
+        </div>
+        <span class="badge">${kb.doc_count} 文档</span>
+        <span class="badge cyan">${kb.chunk_count} 分块</span>
+        <span class="faint" style="font-size:12px">${RAG.fmtTime(kb.created_at)}</span>
+      </div>`).join("");
+    recent.innerHTML = rows;
+  }
+
+  const chatModels = models.chat.map(m => m.name).join("、") || "(无)";
+  const embedModels = models.embed.map(m => m.name).join("、") || "(无 / 将使用离线哈希向量)";
+  document.getElementById("sysinfo").innerHTML = `
+    <tr><td style="width:190px">Ollama 服务</td><td>${models.online ? '<span class="badge ok">在线</span>' : '<span class="badge err">离线</span>'} · ${RAG.escapeHtml(models.host)}</td></tr>
+    <tr><td>对话模型</td><td>${RAG.escapeHtml(chatModels)}</td></tr>
+    <tr><td>向量化模型</td><td>${RAG.escapeHtml(embedModels)}</td></tr>
+    <tr><td>当前对话模型</td><td>${RAG.escapeHtml(settings.chat_model || "未设置, 对话时自动选择")}</td></tr>
+    <tr><td>当前向量模型</td><td>${RAG.escapeHtml(settings.embed_model || "nomic-embed-text")}</td></tr>
+    <tr><td>检索 Top-K</td><td>${settings.top_k}</td></tr>
+    <tr><td>温度</td><td>${settings.temperature}</td></tr>
+    <tr><td>分块参数</td><td>${settings.chunk_size} 字符 / 重叠 ${settings.overlap} 字符</td></tr>
+  `;
+};
+</script>
+{% endblock %}

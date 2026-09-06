@@ -1,0 +1,456 @@
+{% extends "layout.html" %}
+{% block title %}RAG 对话 · 知识库 RAG 平台{% endblock %}
+{% block page %}chat{% endblock %}
+{% block content %}
+<div class="chat-layout">
+
+  <!-- left config sidebar -->
+  <aside class="chat-side">
+    <div>
+      <h4>绑定知识库</h4>
+      <div class="kb-radio-list" id="kb-list">
+        <div class="kb-radio" data-kb="">
+          <div class="n">不启用知识库</div>
+          <div class="m">仅普通对话</div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <h4>模型</h4>
+      <select id="chat-model"></select>
+    </div>
+
+    <div>
+      <h4>温度 <span id="temp-val" class="faint mono">0.7</span></h4>
+      <input type="range" id="chat-temp" min="0" max="2" step="0.1" value="0.7">
+    </div>
+
+    <div>
+      <h4>检索 Top-K</h4>
+      <select id="chat-topk">
+        <option>3</option><option selected>5</option><option>8</option><option>10</option><option>15</option>
+      </select>
+    </div>
+
+    <label style="display:flex;align-items:center;justify-content:space-between;padding-top:4px">
+      <span style="font-size:12.5px;font-weight:600;color:var(--text-dim)">RAG 检索增强</span>
+      <span class="switch"><input type="checkbox" id="chat-rag" checked><span class="track"></span></span>
+    </label>
+
+    <div style="display:flex;gap:8px;margin-top:auto;padding-top:12px">
+      <button class="btn grow sm" id="btn-new-chat">新对话</button>
+      <button class="btn danger sm" id="btn-clear-conv">清空</button>
+    </div>
+  </aside>
+
+  <!-- chat main -->
+  <section class="chat-main">
+    <div class="chat-toolbar">
+      <span class="badge info" id="cur-kb">未绑定知识库</span>
+      <span class="badge cyan" id="cur-model">模型未选</span>
+      <span class="badge" id="cur-backend" style="display:none">-</span>
+      <div class="spacer"></div>
+      <span class="chat-meta" id="conv-title">新对话</span>
+    </div>
+
+    <div class="chat-messages" id="chat-messages"></div>
+
+    <div class="drawer" id="source-drawer">
+      <div class="drawer-head">
+        <div style="font-weight:700">引用资料 <span id="source-count" class="badge" style="margin-left:6px">0</span></div>
+        <button class="icon-btn" id="drawer-close">&times;</button>
+      </div>
+      <div class="drawer-body" id="source-body"></div>
+    </div>
+
+    <div class="chat-input">
+      <textarea id="chat-box" rows="1" placeholder="输入问题, Enter 发送, Shift+Enter 换行..."></textarea>
+      <button class="stop-btn" id="btn-stop" style="display:none" title="停止生成">停止</button>
+      <button class="send-btn" id="btn-send" title="发送">
+        <svg viewBox="0 0 24 24" style="width:20px;height:20px"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+      </button>
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+window.__pageInit = async () => {
+  const $ = (id) => document.getElementById(id);
+
+  // ---------- state ----------
+  const LS_KEY = "rag_conv_v1";
+  let convs = [];
+  try { convs = JSON.parse(localStorage.getItem(LS_KEY) || "[]"); } catch (_) { convs = []; }
+  let currentConv = null;
+  let kbs = [];
+  let models = { chat: [], embed: [] };
+  let settings = await RAG.getSettings();
+  let controller = null;
+  let streaming = false;
+  let lastSources = [];
+  let backend = "-";
+
+  try { models = await RAG.loadModels(); } catch (_) {}
+
+  // ---------- kb list ----------
+  let selectedKb = null;
+  try { selectedKb = localStorage.getItem("rag_selected_kb") || null; } catch (_) {}
+
+  async function loadKbs() {
+    try { kbs = await RAG.api("/api/kb"); } catch (_) { kbs = []; }
+    const list = $("kb-list");
+    const staticFirst = list.querySelector('.kb-radio[data-kb=""]');
+    list.innerHTML = "";
+    list.appendChild(staticFirst);
+    kbs.forEach(kb => {
+      const el = document.createElement("div");
+      el.className = "kb-radio";
+      el.dataset.kb = kb.id;
+      el.innerHTML = `<div class="n">${RAG.escapeHtml(kb.name)}</div><div class="m">${kb.doc_count} 文档 · ${kb.chunk_count} 分块</div>`;
+      el.addEventListener("click", () => selectKb(kb.id));
+      list.appendChild(el);
+    });
+    if (selectedKb && kbs.some(k => k.id === selectedKb)) {
+      selectKb(selectedKb, true);
+    } else {
+      selectKb(null, true);
+    }
+  }
+
+  function selectKb(id, silent) {
+    selectedKb = id;
+    try { localStorage.setItem("rag_selected_kb", id || ""); } catch (_) {}
+    document.querySelectorAll(".kb-radio").forEach(el => el.classList.toggle("active", el.dataset.kb === (id || "")));
+    const kb = kbs.find(k => k.id === id);
+    $("cur-kb").textContent = kb ? kb.name : "未绑定知识库";
+    $("cur-kb").className = "badge " + (kb ? "info" : "");
+    if (!silent && currentConv) { currentConv.kb_id = id; persist(); }
+  }
+
+  // ---------- model ----------
+  function setupModelSelect() {
+    const sel = $("chat-model");
+    const options = models.chat;
+    if (!options.length) {
+      sel.innerHTML = '<option value="">(未发现对话模型)</option>';
+      return;
+    }
+    sel.innerHTML = "";
+    options.forEach((m, i) => {
+      const o = document.createElement("option");
+      o.value = m.name;
+      o.textContent = `${m.name} (${(m.size / 1e9).toFixed(1)}GB)`;
+      sel.appendChild(o);
+    });
+    const pref = settings.chat_model || options[options.length - 1].name;
+    sel.value = options.some(o => o.name === pref) ? pref : options[options.length - 1].name;
+    updateModelChip();
+  }
+  $("chat-model").addEventListener("change", updateModelChip);
+  function updateModelChip() {
+    $("cur-model").textContent = $("chat-model").value || "模型未选";
+  }
+  $("chat-temp").addEventListener("input", () => {
+    $("temp-val").textContent = $("chat-temp").value;
+    if (currentConv) { currentConv.temperature = parseFloat($("chat-temp").value); persist(); }
+  });
+  $("chat-topk").addEventListener("change", () => {
+    if (currentConv) { currentConv.top_k = parseInt($("chat-topk").value, 10); persist(); }
+  });
+  $("chat-rag").addEventListener("change", () => {
+    if (currentConv) { currentConv.use_rag = $("chat-rag").checked; persist(); }
+  });
+
+  // ---------- conversations ----------
+  function persist() {
+    try { localStorage.setItem(LS_KEY, JSON.stringify(convs.slice(0, 30))); } catch (_) {}
+  }
+
+  function newConversation() {
+    currentConv = {
+      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      title: "新对话",
+      kb_id: selectedKb,
+      model: $("chat-model").value,
+      temperature: parseFloat($("chat-temp").value),
+      top_k: parseInt($("chat-topk").value, 10),
+      use_rag: $("chat-rag").checked,
+      messages: [],
+      created: Date.now(),
+    };
+    convs.unshift(currentConv);
+    persist();
+    renderMessages();
+    $("conv-title").textContent = "新对话";
+    $("chat-box").focus();
+  }
+
+  function switchConv(c) {
+    currentConv = c;
+    $("chat-temp").value = c.temperature;
+    $("temp-val").textContent = c.temperature;
+    $("chat-topk").value = c.top_k;
+    $("chat-rag").checked = !!c.use_rag;
+    $("chat-model").value = c.model || $("chat-model").value;
+    updateModelChip();
+    selectKb(c.kb_id || null, true);
+    $("conv-title").textContent = c.title || "对话";
+    renderMessages();
+  }
+
+  // ---------- render messages ----------
+  function renderMessages() {
+    const box = $("chat-messages");
+    box.innerHTML = "";
+    if (!currentConv || !currentConv.messages.length) {
+      box.innerHTML = `<div class="empty" style="margin:auto">
+        <div class="empty-icon"><svg viewBox="0 0 24 24" style="width:46px;height:46px;opacity:.55;color:var(--text-faint)"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H5.17L4 17.17V4h16v12z"/></svg></div>
+        <p>绑定一个知识库 (左侧), 然后提问。</p>
+        <p class="faint" style="font-size:12px;margin-top:6px">将基于知识库内容 + 本地 Ollama 模型生成回答, 并标注引用来源。</p>
+      </div>`;
+      return;
+    }
+    currentConv.messages.forEach((m, i) => {
+      box.appendChild(buildMsgEl(m, i));
+    });
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function buildMsgEl(m, idx) {
+    const wrap = document.createElement("div");
+    wrap.className = "msg " + m.role;
+    wrap.dataset.idx = idx;
+    const role = document.createElement("div");
+    role.className = "role";
+    role.textContent = m.role === "user" ? "你" : "助手";
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    if (m.role === "assistant") {
+      bubble.innerHTML = m.content ? RAG.renderMd(m.content) : '<span class="typing"><i></i><i></i><i></i></span>';
+      if (m.content && m.sources && m.sources.length) {
+        const chips = document.createElement("div");
+        chips.className = "sources";
+        m.sources.forEach((s, si) => {
+          const c = document.createElement("span");
+          c.className = "src-chip";
+          c.textContent = `[${si + 1}] ${s.filename} · ${s.score.toFixed(3)}`;
+          c.addEventListener("click", () => openSources(m.sources));
+          chips.appendChild(c);
+        });
+        bubble.appendChild(chips);
+      }
+    } else {
+      bubble.textContent = m.content;
+    }
+    wrap.appendChild(role);
+    wrap.appendChild(bubble);
+    return wrap;
+  }
+
+  // ---------- sources drawer ----------
+  function openSources(sources) {
+    lastSources = sources || [];
+    $("source-count").textContent = sources.length;
+    $("source-body").innerHTML = sources.map((s, i) => `
+      <div class="chunk-item">
+        <div class="chead">
+          <span><b>[${i + 1}]</b> ${RAG.escapeHtml(s.filename || "未知")} · 分块</span>
+          <span class="badge ${s.score > 0.55 ? 'ok' : 'warn'} mono">${s.score.toFixed(4)}</span>
+        </div>
+        <div class="ctext" style="max-height:300px">${RAG.escapeHtml(s.full || s.snippet)}</div>
+      </div>`).join("") || '<div class="empty"><p>无引用数据</p></div>';
+    $("source-drawer").classList.add("open");
+  }
+  $("drawer-close").addEventListener("click", () => $("source-drawer").classList.remove("open"));
+
+  // ---------- send / stream ----------
+  function finalizeMessage() {
+    streaming = false;
+    controller = null;
+    $("btn-send").disabled = false;
+    $("btn-stop").style.display = "none";
+    const last = currentConv.messages[currentConv.messages.length - 1];
+    if (last && last.role === "assistant") {
+      const el = $("chat-messages").querySelector(`.msg[data-idx="${currentConv.messages.length - 1}"] .bubble`);
+      if (el && !last.content) {
+        last.content = last.content || "";
+        el.innerHTML = last.content ? RAG.renderMd(last.content) : "（未生成内容）";
+      }
+    }
+    persist();
+  }
+
+  async function sendMessage(text) {
+    if (streaming) return;
+    if (!currentConv) newConversation();
+    const model = $("chat-model").value;
+    if (!model) { RAG.toast("未发现可用的对话模型, 请先在 Ollama 中安装模型", "err"); return; }
+
+    currentConv.messages.push({ role: "user", content: text });
+    currentConv.messages.push({ role: "assistant", content: "", sources: [], stats: {} });
+    if (currentConv.title === "新对话") {
+      currentConv.title = text.slice(0, 24) + (text.length > 24 ? "..." : "");
+      $("conv-title").textContent = currentConv.title;
+    }
+    renderMessages();
+    persist();
+
+    streaming = true;
+    $("btn-send").disabled = true;
+    $("btn-stop").style.display = "inline-flex";
+    controller = new AbortController();
+    const idx = currentConv.messages.length - 1;
+    const bubbleEl = $("chat-messages").querySelector(`.msg[data-idx="${idx}"] .bubble`);
+    let acc = "";
+    let sources = [];
+
+    const payload = {
+      kb_id: selectedKb,
+      use_rag: $("chat-rag").checked && !!selectedKb,
+      model: $("chat-model").value,
+      temperature: parseFloat($("chat-temp").value),
+      top_k: parseInt($("chat-topk").value, 10),
+      message: text,
+      history: currentConv.messages.slice(0, -2).filter(m => m.content).slice(-10),
+    };
+
+    try {
+      const resp = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      if (!resp.ok) throw new Error(`服务返回 ${resp.status}`);
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let sep;
+        while ((sep = buf.indexOf("\n\n")) !== -1) {
+          const chunk = buf.slice(0, sep);
+          buf = buf.slice(sep + 2);
+          const lines = chunk.split("\n").filter(l => l.startsWith("data: "));
+          for (const line of lines) {
+            let evt;
+            try { evt = JSON.parse(line.slice(6)); } catch (_) { continue; }
+            handleSse(evt);
+          }
+        }
+      }
+      if (buf.trim()) {
+        const chunk = buf;
+        const lines = chunk.split("\n").filter(l => l.startsWith("data: "));
+        for (const line of lines) {
+          let evt;
+          try { evt = JSON.parse(line.slice(6)); } catch (_) { continue; }
+          handleSse(evt);
+        }
+      }
+    } catch (e) {
+      if (e.name !== "AbortError") {
+        const msg = currentConv.messages[idx];
+        if (msg && !msg.content) {
+          msg.content = acc || `出错了: ${e.message}`;
+          bubbleEl.innerHTML = RAG.renderMd(msg.content);
+        }
+        RAG.toast(e.message, "err");
+      }
+    } finally {
+      const msg = currentConv.messages[idx];
+      msg.content = acc || msg.content || "（已停止）";
+      msg.sources = sources;
+      renderMessages();
+      finalizeMessage();
+    }
+
+    function handleSse(evt) {
+      const msg = currentConv.messages[idx];
+      switch (evt.type) {
+        case "delta":
+          acc += evt.text;
+          msg.content = acc;
+          if (bubbleEl) bubbleEl.innerHTML = RAG.renderMd(acc);
+          $("chat-messages").scrollTop = $("chat-messages").scrollHeight;
+          break;
+        case "sources_ready":
+          break;
+        case "status":
+          break;
+        case "error":
+          msg.content = (msg.content || "") + (msg.content ? "\n\n" : "") + `> 出现错误: ${evt.message}`;
+          acc = msg.content;
+          if (bubbleEl) bubbleEl.innerHTML = RAG.renderMd(acc);
+          RAG.toast(evt.message, "err", 6000);
+          break;
+        case "end":
+          sources = evt.sources || [];
+          if (evt.model) $("cur-model").textContent = evt.model;
+          if (evt.use_rag && evt.sources && evt.sources.length) backend = "RAG";
+          else if (evt.use_rag) backend = "RAG(无命中)";
+          else backend = "普通对话";
+          $("cur-backend").style.display = "inline-flex";
+          $("cur-backend").textContent = backend;
+          break;
+      }
+    }
+  }
+
+  // ---------- controls ----------
+  $("btn-send").addEventListener("click", () => {
+    const box = $("chat-box");
+    const text = box.value.trim();
+    if (!text) return;
+    box.value = "";
+    box.style.height = "auto";
+    sendMessage(text);
+  });
+  $("btn-stop").addEventListener("click", () => {
+    if (controller && streaming) controller.abort();
+  });
+  $("chat-box").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      $("btn-send").click();
+    }
+  });
+  $("chat-box").addEventListener("input", (e) => {
+    e.target.style.height = "auto";
+    e.target.style.height = Math.min(e.target.scrollHeight, 150) + "px";
+  });
+
+  $("btn-new-chat").addEventListener("click", newConversation);
+  $("btn-clear-conv").addEventListener("click", () => {
+    if (!currentConv) return;
+    if (confirm("清空当前对话内容?")) {
+      currentConv.messages = [];
+      persist();
+      renderMessages();
+    }
+  });
+  $("source-drawer").addEventListener("click", (e) => { if (e.target.id === "source-drawer") $("source-drawer").classList.remove("open"); });
+
+  // ---------- boot ----------
+  await loadKbs();
+  setupModelSelect();
+
+  const params = new URLSearchParams(location.search);
+  if (params.get("kb")) selectKb(params.get("kb"));
+  if (params.get("q")) {
+    newConversation();
+    $("chat-box").value = params.get("q");
+    $("btn-send").click();
+  } else if (!currentConv) {
+    newConversation();
+  } else {
+    renderMessages();
+  }
+};
+</script>
+{% endblock %}

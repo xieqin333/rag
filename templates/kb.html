@@ -1,0 +1,129 @@
+{% extends "layout.html" %}
+{% block title %}知识库 · 知识库 RAG 平台{% endblock %}
+{% block page %}kb{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <div class="page-title">知识库</div>
+    <div class="page-desc">创建知识库, 上传任意类型文件 (PDF/Word/Excel/PPT/文本/代码/压缩包...)</div>
+  </div>
+  <button class="btn primary" id="btn-create-kb">
+    <svg viewBox="0 0 24 24" style="width:16px;height:16px"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+    新建知识库
+  </button>
+</div>
+
+<div class="kb-grid" id="kb-grid"></div>
+<div class="empty" id="kb-empty" style="display:none">
+  <div class="empty-icon"><svg viewBox="0 0 24 24" style="width:44px;height:44px;opacity:.55;color:var(--text-faint)"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-1 9H9V9h10v2zm-4 4H9v-2h6v2zm4-8H9V5h10v2z"/></svg></div>
+  <p>暂无知识库, 点击右上角「新建知识库」开始。</p>
+</div>
+
+<div class="modal" id="create-modal">
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-panel">
+    <div class="modal-head">
+      <h3>新建知识库</h3>
+      <button class="icon-btn" data-close>&times;</button>
+    </div>
+    <div class="settings-grid">
+      <label class="field">
+        <span>名称 *</span>
+        <input type="text" id="kb-name" placeholder="例如: 公司制度库">
+      </label>
+      <label class="field">
+        <span>向量化模型</span>
+        <select id="kb-embed-model"><option value="">(使用全局设置)</option></select>
+      </label>
+      <label class="field">
+        <span>分块大小(字符)</span>
+        <input type="number" id="kb-chunksize" value="500" min="50" max="4000" step="50">
+      </label>
+      <label class="field">
+        <span>分块重叠</span>
+        <input type="number" id="kb-overlap" value="50" min="0" max="500" step="10">
+      </label>
+      <label class="field" style="grid-column:1/-1">
+        <span>描述</span>
+        <textarea id="kb-desc" rows="2" placeholder="这个知识库用来做什么?"></textarea>
+      </label>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" data-close>取消</button>
+      <button class="btn primary" id="btn-confirm-create">创建</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+window.__pageInit = async () => {
+  let models;
+  try { models = await RAG.loadModels(); } catch (_) { models = { embed: [] }; }
+  const sel = document.getElementById("kb-embed-model");
+  for (const m of models.embed) {
+    const o = document.createElement("option");
+    o.value = m.name; o.textContent = m.name;
+    sel.appendChild(o);
+  }
+
+  async function render() {
+    const kbs = await RAG.api("/api/kb");
+    const grid = document.getElementById("kb-grid");
+    const empty = document.getElementById("kb-empty");
+    if (!kbs.length) {
+      grid.innerHTML = "";
+      empty.style.display = "block";
+      return;
+    }
+    empty.style.display = "none";
+    grid.innerHTML = kbs.map(kb => `
+      <div class="kb-card" onclick="document.location='/knowledge/${kb.id}'">
+        <div class="kb-card-top">
+          <div style="flex:1;min-width:0">
+            <div class="kb-name">${RAG.escapeHtml(kb.name)}</div>
+            <div class="kb-desc">${RAG.escapeHtml(kb.description || "暂无描述")}</div>
+          </div>
+          <span class="badge">${kb.chunk_count} 分块</span>
+        </div>
+        <div class="kb-meta">
+          <span><b>${kb.doc_count}</b> 文档</span>
+          <span><b>${kb.indexed_docs}</b> 已索引</span>
+          <span><b>${RAG.fmtSize(kb.chars)}</b> 文本</span>
+          <span style="margin-left:auto">${RAG.fmtTime(kb.created_at)}</span>
+        </div>
+      </div>`).join("");
+  }
+
+  document.getElementById("btn-create-kb").addEventListener("click", () => RAG.openModal("create-modal"));
+
+  document.getElementById("btn-confirm-create").addEventListener("click", async () => {
+    const name = document.getElementById("kb-name").value.trim();
+    if (!name) { RAG.toast("请输入知识库名称", "err"); return; }
+    const btn = document.getElementById("btn-confirm-create");
+    btn.disabled = true;
+    try {
+      const data = await RAG.api("/api/kb", {
+        method: "POST",
+        json: {
+          name,
+          description: document.getElementById("kb-desc").value,
+          embed_model: document.getElementById("kb-embed-model").value,
+          chunk_size: document.getElementById("kb-chunksize").value,
+          overlap: document.getElementById("kb-overlap").value,
+        },
+      });
+      RAG.toast(`知识库「${data.kb.name}」创建成功`, "ok");
+      document.getElementById("kb-name").value = "";
+      document.getElementById("kb-desc").value = "";
+      RAG.closeModal("create-modal");
+      await render();
+    } catch (e) { RAG.toast(e.message, "err"); }
+    btn.disabled = false;
+  });
+
+  await render();
+};
+</script>
+{% endblock %}
